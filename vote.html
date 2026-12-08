@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>3D Vote</title>
+<style>
+:root{--bg:#18204a;--ac:#ffcf40}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:#fff;min-height:100vh}
+main{max-width:720px;margin:auto;padding:16px}h1{font-size:2rem;text-align:center}
+input,select,textarea,button{font:inherit;padding:10px;border-radius:8px;border:0;max-width:100%}
+textarea,.full{width:100%}label{display:block;margin:10px 0}
+button{background:#fff;color:#111;cursor:pointer;box-shadow:0 5px 0 #0006;margin:4px}button:active{transform:translateY(4px);box-shadow:0 1px 0 #0006}
+button.on,.go{background:var(--ac)}
+.card{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:14px;margin:12px 0;border-radius:12px;background:#fff;color:#111;border-left:10px solid var(--c);box-shadow:0 8px 0 var(--c);transform:perspective(600px) rotateX(8deg)}
+.card input{width:80px;background:#eee}
+.stage{height:340px;perspective:900px;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;padding-bottom:50px}
+.floor{display:flex;gap:30px;align-items:flex-end;transform-style:preserve-3d;transform:rotateX(-12deg) rotateY(-22deg)}
+.bar{position:relative;width:44px;transform-style:preserve-3d;transition:height .8s}
+.bar i{position:absolute;background:var(--c)}
+.f{inset:0;transform:translateZ(22px)}.s{top:0;bottom:0;width:44px;left:0;filter:brightness(.65);transform:rotateY(90deg) translateZ(22px)}.t{width:44px;height:44px;top:-22px;filter:brightness(1.25);transform:rotateX(90deg)}
+.bar b,.bar span{position:absolute;width:70px;left:-13px;text-align:center;transform:translateZ(30px);overflow-wrap:anywhere}.bar b{bottom:calc(100% + 22px)}.bar span{top:calc(100% + 4px);font-size:12px}
+.ring{position:relative;width:150px;height:200px;transform-style:preserve-3d;animation:spin 18s linear infinite}
+.ring div{position:absolute;inset:0;background:var(--c);color:#111;border-radius:12px;display:grid;place-content:center;text-align:center;padding:8px}
+@keyframes spin{to{transform:rotateY(360deg)}}@media(prefers-reduced-motion:reduce){.ring{animation:none}}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #fff4;text-align:left}
+</style></head><body><main id="app">Loading…</main>
+<script>
+const Q=new URLSearchParams(location.search),HOST=location.hash==='#host';
+const room=(Q.get('room')||'main').replace(/[^\w-]/g,'');
+const DB=(Q.get('db')||'https://scoreboard-716f6-default-rtdb.firebaseio.com').replace(/\/$/,'');
+const URL_=`${DB}/voting/${room}`;
+const DEF={title:'Cast your vote',options:'Option 1\nOption 2\nOption 3',type:'single',blind:false,secret:true,repeat:true,show:true,open:true,bg:'#18204a',ac:'#ffcf40',round:1};
+const TYPES={single:'Single choice',multi:'Multiple choice',rank:'Ranked (points by place)',stars:'Star rating (1–5)',split:'Split 10 points'};
+let data={},cfg=DEF,view='bars',pick={},msg='',voter='',done=false,armed=false,drawn='';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const names=()=>cfg.options.split('\n').map(s=>s.trim()).filter(Boolean);
+const label=i=>cfg.blind?'Choice '+(i+1):esc(names()[i]);
+const color=i=>`hsl(${(i*67+45)%360} 80% 62%)`;
+const key=()=>`voted-${room}-${cfg.round}`;
+const stored=()=>{try{return localStorage.getItem(key())}catch(e){return null}};
+
+async function api(path,method,body){
+  const r=await fetch(URL_+path+'.json',{method,body:body&&JSON.stringify(body)});
+  if(!r.ok)throw Error(r.status);return r.json();
+}
+async function load(){
+  try{data=await api('','GET')||{};}catch(e){$('app').innerHTML='<h1>Can’t reach the database</h1><p>In Firebase, open Realtime Database, then Rules, and allow read and write for “voting”. Then reload.</p>';return}
+  const old=cfg.round;cfg={...DEF,...data.cfg};
+  if(old!==cfg.round){pick={};done=false;msg=''}
+  const sig=JSON.stringify(cfg);
+  if(sig!==drawn){drawn=sig;draw()}else results();
+}
+function draw(){
+  document.documentElement.style.setProperty('--bg',cfg.bg);
+  document.documentElement.style.setProperty('--ac',cfg.ac);
+  $('app').innerHTML=`<h1>${esc(cfg.title)}</h1><div id="ballot"></div><div id="res"></div>${HOST?settings():''}`;
+  ballot();results();
+}
+function ballot(){
+  const el=$('ballot');
+  if(!cfg.open){el.innerHTML='<p>Voting is closed.</p>';return}
+  if(!cfg.repeat&&(done||stored())){el.innerHTML='<p>Your vote is in.</p>';return}
+  const t=cfg.type;
+  el.innerHTML=(cfg.secret?'':`<input class="full" placeholder="Your name" value="${esc(voter)}" oninput="voter=this.value">`)+
+  names().map((_,i)=>{const v=pick[i]||0;let c;
+    if(t==='single'||t==='multi')c=`<button class="${v?'on':''}" onclick="choose(${i})">${v?'Selected':'Select'}</button>`;
+    else if(t==='rank')c=`<button class="${v?'on':''}" onclick="choose(${i})">${v?'Place '+v:'Rank'}</button>`;
+    else if(t==='stars')c=`<span>${[1,2,3,4,5].map(n=>`<button aria-label="${n} stars" onclick="pick[${i}]=${n};ballot()">${n<=v?'★':'☆'}</button>`).join('')}</span>`;
+    else c=`<input type="number" inputmode="numeric" min="0" max="10" value="${v||''}" onchange="pick[${i}]=Math.max(0,Math.floor(+this.value||0))">`;
+    return `<div class="card" style="--c:${color(i)}"><strong>${label(i)}</strong>${c}</div>`}).join('')+
+  `<button class="go full" onclick="submit()">Submit vote</button><p role="status">${msg}</p>`;
+}
+function choose(i){
+  if(cfg.type==='single')pick={[i]:1};
+  else if(cfg.type==='multi')pick[i]=pick[i]?0:1;
+  else if(pick[i]){const p=pick[i];delete pick[i];for(const k in pick)if(pick[k]>p)pick[k]--}
+  else pick[i]=Object.keys(pick).length+1;
+  ballot();
+}
+async function submit(){
+  const vals=Object.values(pick),sum=vals.reduce((a,b)=>a+b,0);
+  if(!sum){msg='Make a choice first.';return ballot()}
+  if(cfg.type==='split'&&sum!==10){msg=`Your points add up to ${sum}. Make them 10.`;return ballot()}
+  if(!cfg.secret&&!voter.trim()){msg='Enter your name.';return ballot()}
+  const v={};for(const i in pick)if(pick[i])v['o'+i]=cfg.type==='rank'?names().length-pick[i]+1:pick[i];
+  try{await api('/votes','POST',{v,n:cfg.secret?'':voter.trim()})}catch(e){msg='Vote not saved. Try again.';return ballot()}
+  try{localStorage.setItem(key(),1)}catch(e){}
+  done=true;pick={};msg='Vote saved.';ballot();load();
+}
+function results(){
+  const el=$('res');if(!el)return;
+  if(!cfg.show&&!HOST){el.innerHTML='<p>Results are hidden by the host.</p>';return}
+  const votes=Object.values(data.votes||{}),n=names().length;
+  const rows=[...Array(n).keys()].map(i=>{const s=votes.map(x=>(x.v||{})['o'+i]||0),sum=s.reduce((a,b)=>a+b,0),c=s.filter(Boolean).length;
+    return{i,score:cfg.type==='stars'?+(sum/(c||1)).toFixed(1):sum}});
+  const max=Math.max(1,...rows.map(r=>r.score)),total=rows.reduce((a,r)=>a+r.score,0)||1;
+  let h='';
+  if(view==='bars')h=`<div class="stage"><div class="floor" style="zoom:${Math.min(1,4.5/n)}">${rows.map(r=>`<div class="bar" style="--c:${color(r.i)};height:${8+r.score/max*200}px"><i class="f"></i><i class="s"></i><i class="t"></i><b>${r.score}</b><span>${label(r.i)}</span></div>`).join('')}</div></div>`;
+  if(view==='ring'){const z=Math.max(130,n*28);h=`<div class="stage" style="align-items:center;padding:0"><div class="ring">${rows.map(r=>`<div style="--c:${color(r.i)};transform:rotateY(${r.i*360/n}deg) translateZ(${z}px)"><strong>${label(r.i)}</strong><h2>${r.score}</h2></div>`).join('')}</div></div>`}
+  if(view==='board')h=[...rows].sort((a,b)=>b.score-a.score).map((r,p)=>`<div class="card" style="--c:${color(r.i)}"><strong>${p+1}. ${label(r.i)}</strong><span>${r.score}${cfg.type==='stars'?' ★':' ('+Math.round(r.score/total*100)+'%)'}</span></div>`).join('');
+  if(view==='table')h=`<table><tr><th>Voter</th><th>Ballot</th></tr>${votes.map((x,k)=>`<tr><td>${cfg.secret?'Voter '+(k+1):esc(x.n||'Anonymous')}</td><td>${rows.filter(r=>(x.v||{})['o'+r.i]).map(r=>label(r.i)+(cfg.type==='single'||cfg.type==='multi'?'':': '+x.v['o'+r.i])).join(', ')}</td></tr>`).join('')}</table>`;
+  const html=`<h2>Results (${votes.length} votes)</h2>${Object.entries({bars:'3D bars',ring:'3D carousel',board:'Leaderboard',table:'Each ballot'}).map(([k,t])=>`<button class="${view===k?'on':''}" onclick="view='${k}';results()">${t}</button>`).join('')}${h}`;
+  if(el.last!==html)el.innerHTML=el.last=html;
+}
+function settings(){
+  const box=(k,t)=>`<label><input type="checkbox" id="${k}" ${cfg[k]?'checked':''}> ${t}</label>`;
+  return `<h2>Host settings</h2>
+  <label>Title<input class="full" id="title" value="${esc(cfg.title)}"></label>
+  <label>Choices, one per line<textarea id="options" rows="5">${esc(cfg.options)}</textarea></label>
+  <label>Voting type<select id="type">${Object.entries(TYPES).map(([k,t])=>`<option value="${k}" ${cfg.type===k?'selected':''}>${t}</option>`).join('')}</select></label>
+  ${box('blind','Hide the names of choices')}${box('secret','Hide voter names (secret ballot)')}${box('repeat','Unlimited votes per device')}${box('show','Voters can see results')}${box('open','Voting is open')}
+  <label>Background <input type="color" id="bg" value="${cfg.bg}"> Highlight <input type="color" id="ac" value="${cfg.ac}"></label>
+  <button class="go" onclick="save(false)">Save settings</button><button onclick="if(armed)save(true);else{armed=true;this.textContent='Tap again to erase all votes'}">Reset votes</button>
+  <p>Voter link: <br>${esc(location.href.split('#')[0])}</p>`;
+}
+async function save(reset){
+  const c={...cfg};
+  for(const k of['title','options','type','bg','ac'])c[k]=$(k).value;
+  for(const k of['blind','secret','repeat','show','open'])c[k]=$(k).checked;
+  if(!c.options.trim())return;
+  if(c.type!==cfg.type||c.options!==cfg.options)reset=true;
+  if(reset)c.round=Date.now();
+  try{await api('','PATCH',reset?{cfg:c,votes:null}:{cfg:c});armed=false;drawn='';load()}catch(e){document.querySelector('h1').textContent='Settings not saved'}
+}
+onhashchange=()=>location.reload();
+load();setInterval(load,3000);
+</script></body></html>
